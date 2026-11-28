@@ -102,6 +102,7 @@ namespace GHelper
             panelPawnIO = new Panel();
             panelPower = new Panel();
             panelApplyPower = new Panel();
+            panelApplyPowerSpacer = new Panel();
             checkApplyPower = new RCheckBox();
             panelCPU = new Panel();
             labelCPU = new Label();
@@ -1157,6 +1158,7 @@ namespace GHelper
             // 
             panelApplyPower.AutoSize = true;
             panelApplyPower.Controls.Add(checkApplyPower);
+            panelApplyPower.Controls.Add(panelApplyPowerSpacer);
             panelApplyPower.Controls.Add(buttonApplyPower);
             panelApplyPower.Dock = DockStyle.Top;
             panelApplyPower.Location = new Point(0, 804);
@@ -1177,6 +1179,12 @@ namespace GHelper
             checkApplyPower.TabIndex = 45;
             checkApplyPower.Text = "Apply Power Limits";
             checkApplyPower.UseVisualStyleBackColor = false;
+            // 
+            // panelApplyPowerSpacer
+            // 
+            panelApplyPowerSpacer.Dock = DockStyle.Top;
+            panelApplyPowerSpacer.Name = "panelApplyPowerSpacer";
+            panelApplyPowerSpacer.Size = new Size(520, 12);
             // 
             // buttonApplyPower
             // 
@@ -2524,6 +2532,7 @@ namespace GHelper
         private Panel panelAdvancedReadLimits;
         private RButton buttonReadLimits;
         private Panel panelApplyPower;
+        private Panel panelApplyPowerSpacer;
         private Panel panelAdvanced;
         private Panel panelAdvancedApply;
         private Panel panelTitleAdvanced;
