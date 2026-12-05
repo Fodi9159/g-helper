@@ -31,64 +31,69 @@ namespace GHelper.Helpers
             }
         }
 
-        // Serializes the two registry writes so two rapid toggles can't interleave and
-        // leave the registry out of sync. The broadcast is intentionally outside the
-        // lock — it's notification-only, so a rapid second toggle must not queue behind
-        // the first toggle's system-wide broadcast.
-        private static readonly object themeLock = new();
+        // Switches are applied one at a time by this queue, so rapid clicks or key presses
+        // can't interleave registry writes or finish on a stale state. Requests made while a
+        // switch is applying are coalesced into one follow-up apply of the latest target.
+        private static readonly LatestRequestQueue themeRequests = new(
+            IsDark,
+            ApplyDark,
+            work => Task.Run(work),
+            ex => Logger.WriteLine("Theme request failed: " + ex.Message));
 
         // Apps re-read the theme only when they receive the ImmersiveColorSet broadcast.
         // During a rapid burst an app can miss the final broadcast (it's busy applying an
         // earlier one), so re-broadcast a moment after the LAST toggle — the timer is
-        // reset on every toggle, so it fires only once the burst has settled.
+        // reset on every apply, so it fires only once the burst has settled.
         private static readonly System.Threading.Timer followUpTimer = new(
             _ => BroadcastThemeChange(), null, Timeout.Infinite, Timeout.Infinite);
 
-        public static void SetDark(bool dark)
+        // Non-blocking: the switch is queued and applied in order on a background thread.
+        public static void SetDark(bool dark) => themeRequests.Request(dark);
+
+        // Toggles from the latest requested state (or the registry when idle) and returns the
+        // queued target, so callers can show the result without reading the registry themselves.
+        public static bool ToggleDark() => themeRequests.Toggle();
+
+        // Called only by the request queue, one call at a time.
+        private static void ApplyDark(bool dark)
         {
-            lock (themeLock)
+            int value = dark ? 0 : 1;
+
+            try
             {
-                int value = dark ? 0 : 1;
-
-                try
-                {
-                    using RegistryKey key = Registry.CurrentUser.CreateSubKey(PersonalizeKey);
-                    key.SetValue("AppsUseLightTheme", value, RegistryValueKind.DWord);
-                    key.SetValue("SystemUsesLightTheme", value, RegistryValueKind.DWord);
-                }
-                catch (Exception ex)
-                {
-                    Logger.WriteLine("Can't set theme registry: " + ex.Message);
-                }
-
-                // Re-theme GHelper itself right away — the registry is already written, so the
-                // visible window flips now instead of waiting for the broadcast round-trip. When
-                // the broadcast arrives later, InitTheme sees no change and skips the heavy work.
-                try
-                {
-                    // The form can be disposed mid-shutdown between the check and the call
-                    Program.settingsForm?.BeginInvoke(() =>
-                    {
-                        Program.settingsForm.InitTheme();
-                        Program.settingsForm.VisualiseIcon(true);
-                        Program.settingsForm.VisualiseTheme();
-                    });
-                }
-                catch (Exception ex)
-                {
-                    Logger.WriteLine("Can't re-theme main form on switch: " + ex.Message);
-                }
-
-                // Windows Settings switches the mode by writing AppsUseLightTheme /
-                // SystemUsesLightTheme in HKCU. The visual switch happens when the
-                // ImmersiveColorSet broadcast arrives below.
+                using RegistryKey key = Registry.CurrentUser.CreateSubKey(PersonalizeKey);
+                key.SetValue("AppsUseLightTheme", value, RegistryValueKind.DWord);
+                key.SetValue("SystemUsesLightTheme", value, RegistryValueKind.DWord);
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Can't set theme registry: " + ex.Message);
             }
 
-            // Broadcast so apps re-read the theme; outside the lock so a rapid second
-            // toggle doesn't wait behind the first one's broadcast. The 1s follow-up
-            // re-broadcast covers apps that were too busy to apply it in time.
+            // Re-theme GHelper itself right away — the registry is already written, so the
+            // visible window flips now instead of waiting for the broadcast round-trip. When
+            // the broadcast arrives later, InitTheme sees no change and skips the heavy work.
+            try
+            {
+                // The form can be disposed mid-shutdown between the check and the call
+                Program.settingsForm?.BeginInvoke(() =>
+                {
+                    Program.settingsForm.InitTheme();
+                    Program.settingsForm.VisualiseIcon(true);
+                    Program.settingsForm.VisualiseTheme();
+                });
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Can't re-theme main form on switch: " + ex.Message);
+            }
+
+            // Windows Settings switches the mode by writing AppsUseLightTheme /
+            // SystemUsesLightTheme in HKCU. The visual switch happens when the
+            // ImmersiveColorSet broadcast arrives below.
             BroadcastThemeChange();
 
+            // The 1s follow-up re-broadcast covers apps that were too busy to apply it in time.
             followUpTimer.Change(1000, Timeout.Infinite);
         }
 
