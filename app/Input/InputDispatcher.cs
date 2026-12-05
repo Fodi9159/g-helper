@@ -785,12 +785,10 @@ namespace GHelper.Input
                     _ = BluetoothHelper.Toggle();
                     break;
                 case "darkmode":
-                    // Same path as the main page Light/Dark Mode buttons. Toast first — the switch
-                    // itself blocks on a broadcast to every top-level window, so waiting for it
-                    // would make the OSD appear seconds late.
-                    bool dark = !ThemeControl.IsDark();
+                    // Same path as the main page Light/Dark Mode buttons. ToggleTheme only queues the
+                    // switch, so the toast can use its target without waiting for the broadcast.
+                    bool dark = Program.settingsForm.ToggleTheme();
                     Program.toast.RunToast(Properties.Strings.DarkMode + " " + (dark ? Properties.Strings.On : Properties.Strings.Off));
-                    Program.settingsForm.SetTheme(dark);
                     break;
                 case "touchpad":
                     ToggleTouchpadEvent(true);

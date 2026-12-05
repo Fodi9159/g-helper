@@ -15,7 +15,7 @@ internal static class Program
         };
 
         int failures = 0;
-        foreach (var (name, run) in checks)
+        foreach (var (name, run) in checks.Concat(ThemeEntryPointChecks.All))
         {
             try
             {

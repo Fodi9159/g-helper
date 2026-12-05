@@ -96,7 +96,7 @@ namespace GHelper.UI
 
             if (uiMode is not null && uiMode.ToLower() == "windows")
             {
-                return CheckSystemDarkModeStatus();
+                return GHelper.Helpers.ThemeControl.IsDark();
             }
 
             return GHelper.Helpers.ThemeControl.IsDark();

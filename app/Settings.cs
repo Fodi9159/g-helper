@@ -337,15 +337,25 @@ namespace GHelper
             SetTheme(true);
         }
 
-        // Single entry point for every theme switch (main page buttons and key bindings alike).
-        // Feedback is immediate, while the actual Windows switch runs off the UI thread because
-        // it blocks on a broadcast to every top-level window.
+        // Shared by the main page buttons and the darkmode key binding. Feedback is immediate;
+        // ThemeControl queues the Windows switch and runs it off the UI thread.
         public void SetTheme(bool dark)
         {
-            if (InvokeRequired) { BeginInvoke(() => SetTheme(dark)); return; }
+            if (InvokeRequired) { BeginInvoke(new Action(() => SetTheme(dark))); return; }
             buttonDarkMode.Activated = dark;
             buttonLightMode.Activated = !dark;
-            Task.Run(() => ThemeControl.SetDark(dark));
+            ThemeControl.SetDark(dark);
+        }
+
+        // Toggles from the latest requested target and returns it, so the key binding can show
+        // the matching toast without reading the registry on its own.
+        public bool ToggleTheme()
+        {
+            if (InvokeRequired) return (bool)Invoke(new Func<bool>(ToggleTheme));
+            bool dark = ThemeControl.ToggleDark();
+            buttonDarkMode.Activated = dark;
+            buttonLightMode.Activated = !dark;
+            return dark;
         }
 
         public void VisualiseTheme()
