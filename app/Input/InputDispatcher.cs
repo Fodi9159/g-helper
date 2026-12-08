@@ -58,6 +58,7 @@ namespace GHelper.Input
 
             hook.KeyPressed += new EventHandler<KeyPressedEventArgs>(KeyPressed);
             keyboardActivityHook.KeyDown += MarkKeyboardActivity;
+            keyboardActivityHook.FKey += key => Program.settingsForm.BeginInvoke((Action)(() => KeyPressed(this, new KeyPressedEventArgs(ModifierKeys.None, key))));
 
             MKeyControl.ApplyAll();
             RegisterKeys();
@@ -163,16 +164,18 @@ namespace GHelper.Input
 
             if (keyApp != Keys.None) hook.RegisterHotKey(keyModifier, keyApp);
 
-            // Fork: row_fN bindings fire on bare F-key (Fn-Lock on) OR Fn+F-key (Fn-Lock off)
+            // Fork: the F-row bindings fire on the bare F-key, while Fn-Lock is on (see below for Fn+F-key).
             bool fnLockOn = AppConfig.Is("fn_lock") && !IsHardwareFnLock();
             for (int n = 1; n <= 12; n++)
             {
                 if (AppConfig.GetString("row_f" + n)?.Length > 1 != true) continue;
-                if (!AppConfig.Is("skip_hotkeys") && fnLockOn)
-                    hook.RegisterHotKey(ModifierKeys.None, Keys.F1 + (n - 1));
-                if (!AppConfig.Is("skip_hotkeys"))
-                    hook.RegisterHotKey(keyModifierAlt, Keys.F1 + (n - 1));
+                if (AppConfig.Is("skip_hotkeys")) continue;
+                // The hook takes the F-row over while the lock is on, as this driver hides the Fn keys from Windows.
+                if (!fnLockOn) hook.RegisterHotKey(ModifierKeys.None, Keys.F1 + (n - 1));
+                hook.RegisterHotKey(keyModifierAlt, Keys.F1 + (n - 1));
             }
+
+            keyboardActivityHook.GrabFKeys(on: !AppConfig.Is("skip_hotkeys") && fnLockOn);
 
             if (!AppConfig.Is("skip_hotkeys"))
             {
@@ -223,14 +226,10 @@ namespace GHelper.Input
                 hook.RegisterHotKey(keyModifierAlt, Keys.F9);
             }
 
-            // FN-Lock group (keys not claimed by a row_fN binding)
-
-            if (fnLockOn)
-                for (Keys i = Keys.F1; i <= Keys.F11; i++)
-                {
-                    if (AppConfig.GetString("row_" + i.ToString().ToLower())?.Length > 1 != true)
-                        hook.RegisterHotKey(ModifierKeys.None, i);
-                }
+            // FN-Lock group: the hook takes F1-F12 while the lock is on; these hotkeys are only a fallback without it.
+            if (fnLockOn && !keyboardActivityHook.IsActive)
+                for (Keys i = Keys.F1; i <= Keys.F12; i++)
+                    hook.RegisterHotKey(ModifierKeys.None, i);
 
             // Arrow-lock group
             if (AppConfig.Is("arrow_lock") && AppConfig.IsDUO())
@@ -383,6 +382,8 @@ namespace GHelper.Input
                     }
                 }
 
+                if (e.Key >= Keys.F1 && e.Key <= Keys.F12 && TryBoundFKey(e.Key)) return;
+
                 if (AppConfig.NoMKeys())
                 {
                     switch (e.Key)
@@ -463,13 +464,6 @@ namespace GHelper.Input
                 }
 
 
-                if (e.Key >= Keys.F1 && e.Key <= Keys.F12)
-                {
-                    // Fork: use the existing config/action pipeline for F-row bindings
-                    string rowKey = "row_" + e.Key.ToString().ToLower();
-                    if (AppConfig.GetString(rowKey)?.Length > 1) { KeyProcess(rowKey); return; }
-                }
-
                 switch (e.Key)
                 {
                     case Keys.F1:
@@ -504,6 +498,9 @@ namespace GHelper.Input
                         break;
                     case Keys.F11:
                         SleepEvent();
+                        break;
+                    case Keys.F12:
+                        if (!AppConfig.IsHardwareHotkeys()) Program.acpi.DeviceSet(AsusACPI.UniversalControl, AsusACPI.Airplane, "Airplane");
                         break;
                     case Keys.VolumeDown:
                         KeyProcess("m1");
@@ -874,7 +871,8 @@ namespace GHelper.Input
         {
             if (Math.Abs(DateTimeOffset.Now.ToUnixTimeMilliseconds() - lastSleep) < 1000) return;
             lastSleep = DateTimeOffset.Now.ToUnixTimeMilliseconds();
-            Program.acpi.DeviceSet(AsusACPI.UniversalControl, AsusACPI.KB_Sleep, "Sleep");
+            // Ask Windows to sleep (not hibernate). Apps get a chance to stop it, so nothing is closed without asking.
+            System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false);
         }
 
         public static void ToggleArrowLock()
@@ -886,16 +884,22 @@ namespace GHelper.Input
             Program.toast.RunToast("Arrow-Lock " + (arLock == 1 ? Properties.Strings.On : Properties.Strings.Off), ToastIcon.FnLock);
         }
 
-        public static bool IsHardwareFnLock()
+        public static bool IsHardwareFnLock() => !SoftwareFnLock;
+
+        // Models that report FnLock Support < 0 keep Fn-Lock in the app only; there Fn+Esc comes through the WMI watcher.
+        static bool SoftwareFnLock
         {
-            if (AppConfig.IsHardwareFnLock()) return true;
-            if (_fnLock is null)
+            get
             {
-                var fnLockStatus = Program.acpi.DeviceGet(AsusACPI.FnLock);
-                Logger.WriteLine("FnLock Support: " + fnLockStatus);
-                _fnLock = fnLockStatus >= 0;
+                if (AppConfig.IsHardwareFnLock()) return false;
+                if (_fnLock is null)
+                {
+                    var fnLockStatus = Program.acpi.DeviceGet(AsusACPI.FnLock);
+                    Logger.WriteLine("FnLock Support: " + fnLockStatus);
+                    _fnLock = fnLockStatus < 0;
+                }
+                return (bool)_fnLock;
             }
-            return (bool)_fnLock;
         }
 
         public static void HardwareFnLock(bool fnLock)
@@ -1079,12 +1083,58 @@ namespace GHelper.Input
                 }
             }
 
+            // A bound row_fN key wins over the default handling and does not depend on AsusOptimization.
+            if (TryRowBinding(EventID)) return;
+
             if (!AsusService.IsAsusOptimizationRunning())
                 HandleOptimizationEvent(EventID);
 
         }
 
-        // Asus Optimization service Events 
+        // The action bound to an F-key. F2-F4 use the M1-M3 slots on NoMKeys models; F5 uses fnf5; the rest use row_fN.
+        // Returns false when nothing is bound, so the default behaviour runs.
+        static bool TryBoundFKey(Keys key)
+        {
+            string name = key switch
+            {
+                Keys.F2 when AppConfig.NoMKeys() => "m1",
+                Keys.F3 when AppConfig.NoMKeys() => "m2",
+                Keys.F4 when AppConfig.NoMKeys() => "m3",
+                Keys.F5 => "fnf5",
+                _ => "row_" + key.ToString().ToLower()
+            };
+            if (AppConfig.GetString(name)?.Length > 1 != true) return false;
+
+            KeyProcess(name);
+            return true;
+        }
+
+        // The controller reports one press as two events about a second apart; acting twice undoes a toggle.
+        static int lastRowCode;
+        static long lastRowAt;
+
+        // Fn-layer firmware codes (Fn-Lock off) mapped to their F-key, then run the same binding check.
+        static bool TryRowBinding(int EventID)
+        {
+            // Only the Fn keys whose F-key the stock handler ignores: F2-F5 are bound at their KeyPressed case.
+            // Fn+F1 and Fn+F6-F12 keep their stock action while Fn-Lock is off.
+            Keys key = EventID switch
+            {
+                196 => Keys.F3,      // FN+F3
+                197 => Keys.F2,      // FN+F2
+                _ => Keys.None
+            };
+            if (key == Keys.None) return false;
+
+            long now = Environment.TickCount64;
+            bool repeat = EventID == lastRowCode && now - lastRowAt < 1500;
+            lastRowCode = EventID;
+            lastRowAt = now;
+            if (repeat) return true;
+            return TryBoundFKey(key);
+        }
+
+        // Asus Optimization service Events
         static void HandleOptimizationEvent(int EventID)
         {
             switch (EventID)
@@ -1129,7 +1179,6 @@ namespace GHelper.Input
                     break;
                 case 108: // FN+F11
                     if (!AppConfig.IsHardwareHotkeys()) SleepEvent();
-                    else lastSleep = DateTimeOffset.Now.ToUnixTimeMilliseconds();
                     break;
                 case 106: // Screenpad button on DUO
                     if (Control.ModifierKeys == Keys.Shift)
@@ -1145,6 +1194,7 @@ namespace GHelper.Input
                     KeyboardHook.KeyKeyPress(Keys.LWin, Keys.OemSemicolon);
                     return;
                 case 78:    // Fn + ESC
+                    // A software lock is the app's own setting, so Fn+Esc has to flip it here.
                     ToggleFnLock();
                     return;
                 case 79:    // Fn + Win

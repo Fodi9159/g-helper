@@ -8,6 +8,8 @@ namespace GHelper.Input
         private const int WH_KEYBOARD_LL = 13;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_KEYUP = 0x0101;
+        private const int WM_SYSKEYUP = 0x0105;
 
         private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookId = IntPtr.Zero;
@@ -25,6 +27,35 @@ namespace GHelper.Input
 
         public event Action? KeyDown;
 
+        // Fork: a plain F-row press taken while Fn-Lock is on, delivered once per physical press.
+        public event Action<Keys>? FKey;
+
+        // Fork: while Fn-Lock is on the F-row goes through the app. A text field's own F-row is left alone, as without the lock.
+        public void GrabFKeys(bool on) => _grabbed = on ? _fRow : [];
+        readonly Keys[] _fRow = Enumerable.Range(0, 12).Select(n => (Keys)(Keys.F1 + n)).ToArray();
+        Keys[] _grabbed = [];
+        readonly HashSet<int> _held = new();
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct GuiThreadInfo
+        {
+            public int cbSize, flags;
+            public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+            public int caretLeft, caretTop, caretRight, caretBottom;
+        }
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+
+        // The control that has keyboard focus (not the top-level window) decides whether we are typing.
+        static bool TypingInField()
+        {
+            var info = new GuiThreadInfo { cbSize = Marshal.SizeOf<GuiThreadInfo>() };
+            if (!GetGUIThreadInfo(0, ref info) || info.hwndFocus == IntPtr.Zero) return false;
+            var name = new System.Text.StringBuilder(64);
+            GetClassName(info.hwndFocus, name, 64);
+            return name.ToString() is "Edit" or "RichEditD2DPT" or "RichEdit20W";
+        }
+
         private static IntPtr SetHook(LowLevelKeyboardProc proc)
         {
             using Process curProcess = Process.GetCurrentProcess();
@@ -37,8 +68,23 @@ namespace GHelper.Input
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
-                KeyDown?.Invoke();
+            if (nCode >= 0)
+            {
+                int vk = Marshal.ReadInt32(lParam);
+                bool down = wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN;
+                bool up = wParam == (IntPtr)WM_KEYUP || wParam == (IntPtr)WM_SYSKEYUP;
+
+                // Release is checked first, so a key pressed here is always released here, even if focus moved into a text field.
+                if (up && _held.Remove(vk)) return (IntPtr)1;
+
+                if (_grabbed.Contains((Keys)vk) && !TypingInField())
+                {
+                    if (down && _held.Add(vk)) FKey?.Invoke((Keys)vk);
+                    return (IntPtr)1;
+                }
+
+                if (down) KeyDown?.Invoke();
+            }
 
             return CallNextHookEx(_hookId, nCode, wParam, lParam);
         }
