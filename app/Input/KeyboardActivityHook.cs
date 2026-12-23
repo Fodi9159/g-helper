@@ -27,8 +27,8 @@ namespace GHelper.Input
 
         public event Action? KeyDown;
 
-        // Fork: a plain F-row press taken while Fn-Lock is on, delivered once per physical press.
-        public event Action<Keys>? FKey;
+        // Fork: a plain F-row press taken while Fn-Lock is on. repeat is true for auto-repeat while the key is held.
+        public event Action<Keys, bool>? FKey;
 
         // Fork: while Fn-Lock is on the F-row goes through the app. A text field's own F-row is left alone, as without the lock.
         public void GrabFKeys(bool on) => _grabbed = on ? _fRow : [];
@@ -45,6 +45,12 @@ namespace GHelper.Input
         }
         [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint idThread, ref GuiThreadInfo info);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+
+        static bool ModifierHeld() =>
+            new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C } // Shift, Ctrl, Alt, LWin, RWin
+                .Any(vk => (GetAsyncKeyState(vk) & 0x8000) != 0);
 
         // The control that has keyboard focus (not the top-level window) decides whether we are typing.
         static bool TypingInField()
@@ -77,9 +83,10 @@ namespace GHelper.Input
                 // Release is checked first, so a key pressed here is always released here, even if focus moved into a text field.
                 if (up && _held.Remove(vk)) return (IntPtr)1;
 
-                if (_grabbed.Contains((Keys)vk) && !TypingInField())
+                // Modified combos (Shift/Ctrl/Alt/Win + F-key) are not ours: let them reach Windows and the app untouched.
+                if (_grabbed.Contains((Keys)vk) && !TypingInField() && !ModifierHeld())
                 {
-                    if (down && _held.Add(vk)) FKey?.Invoke((Keys)vk);
+                    if (down) FKey?.Invoke((Keys)vk, !_held.Add(vk));
                     return (IntPtr)1;
                 }
 

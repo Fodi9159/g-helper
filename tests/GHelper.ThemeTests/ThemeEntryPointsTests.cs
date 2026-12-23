@@ -9,6 +9,7 @@ internal static class ThemeEntryPointChecks
         (nameof(Settings_HasNoCallerSideTaskRun), Settings_HasNoCallerSideTaskRun),
         (nameof(DarkModeKey_UsesToggleTheme), DarkModeKey_UsesToggleTheme),
         (nameof(WindowsUiMode_UsesThemeControl), WindowsUiMode_UsesThemeControl),
+        (nameof(ThemeControl_BroadcastsAndRefreshesSettingsSplash), ThemeControl_BroadcastsAndRefreshesSettingsSplash),
     };
 
     private static void Settings_ButtonsUseSharedSetTheme()
@@ -43,6 +44,17 @@ internal static class ThemeEntryPointChecks
         string branch = WindowsBranch(Read("app/UI/RForm.cs"));
         Contains("return GHelper.Helpers.ThemeControl.IsDark();", branch, "RForm.cs ui_mode=windows branch");
         NotContains("CheckSystemDarkModeStatus()", branch, "RForm.cs ui_mode=windows branch");
+    }
+
+    private static void ThemeControl_BroadcastsAndRefreshesSettingsSplash()
+    {
+        string theme = Read("app/Helpers/ThemeControl.cs");
+        Contains("WM_THEMECHANGED", theme, "ThemeControl.cs");
+        Contains("SettingsSplashRefresh.Refresh()", theme, "ThemeControl.cs");
+
+        string splash = Read("app/Helpers/SettingsSplashRefresh.cs");
+        Contains("ApplicationFrameHost", splash, "SettingsSplashRefresh.cs");
+        Contains("IsWindowVisible", splash, "SettingsSplashRefresh.cs");
     }
 
     private static string DarkModeCase(string source)

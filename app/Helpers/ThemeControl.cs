@@ -8,12 +8,14 @@ namespace GHelper.Helpers
 
         private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-        // WM_SETTINGCHANGE "ImmersiveColorSet" broadcast — what Settings sends so apps re-read the theme
+        // Same broadcasts Windows Settings and PowerToys Light Switch send so apps and the
+        // shell re-read the theme.
         private const uint WM_SETTINGCHANGE = 0x001A;
+        private const uint WM_THEMECHANGED = 0x031A;
         private const uint SMTO_ABORTIFHUNG = 0x0002;
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+        private static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string? lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
 
         public static bool IsDark()
         {
@@ -93,18 +95,24 @@ namespace GHelper.Helpers
             // ImmersiveColorSet broadcast arrives below.
             BroadcastThemeChange();
 
+            // The Settings splash is drawn by ApplicationFrameHost from cached title-bar
+            // colors that only refresh while a Settings frame is open. End the idle host
+            // so the next Settings launch matches the switch.
+            SettingsSplashRefresh.Refresh();
+
             // The 1s follow-up re-broadcast covers apps that were too busy to apply it in time.
             followUpTimer.Change(1000, Timeout.Infinite);
         }
 
         private static void BroadcastThemeChange()
         {
-            // WM_SETTINGCHANGE (0x001A) broadcast to all windows, SMTO_ABORTIFHUNG (0x0002)
-            // Short timeout: the call waits on every top-level window in the system, so one slow
-            // app must not stall the switch. Windows that were too busy to apply it in time get
-            // a second chance from the 1s follow-up re-broadcast.
+            // Broadcast WM_SETTINGCHANGE (ImmersiveColorSet) and WM_THEMECHANGED to all windows.
+            // SMTO_ABORTIFHUNG with a short timeout keeps one slow app from stalling the switch.
+            // Windows that were too busy to apply it in time get a second chance from the
+            // 1s follow-up re-broadcast.
             UIntPtr result;
             SendMessageTimeout((IntPtr)0xFFFF, WM_SETTINGCHANGE, UIntPtr.Zero, "ImmersiveColorSet", SMTO_ABORTIFHUNG, 500, out result);
+            SendMessageTimeout((IntPtr)0xFFFF, WM_THEMECHANGED, UIntPtr.Zero, null, SMTO_ABORTIFHUNG, 500, out result);
         }
 
     }

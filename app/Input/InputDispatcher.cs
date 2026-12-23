@@ -58,7 +58,11 @@ namespace GHelper.Input
 
             hook.KeyPressed += new EventHandler<KeyPressedEventArgs>(KeyPressed);
             keyboardActivityHook.KeyDown += MarkKeyboardActivity;
-            keyboardActivityHook.FKey += key => Program.settingsForm.BeginInvoke((Action)(() => KeyPressed(this, new KeyPressedEventArgs(ModifierKeys.None, key))));
+            keyboardActivityHook.FKey += (key, repeat) => Program.settingsForm.BeginInvoke((Action)(() =>
+            {
+                if (repeat && !RepeatsOnHold(key)) return;
+                KeyPressed(this, new KeyPressedEventArgs(ModifierKeys.None, key));
+            }));
 
             MKeyControl.ApplyAll();
             RegisterKeys();
@@ -1091,22 +1095,39 @@ namespace GHelper.Input
 
         }
 
-        // The action bound to an F-key. F2-F4 use the M1-M3 slots on NoMKeys models; F5 uses fnf5; the rest use row_fN.
+        // The binding slot for an F-key. F2-F4 use the M1-M3 slots on NoMKeys models; F5 uses fnf5; the rest use row_fN.
+        static string FKeyBinding(Keys key) => key switch
+        {
+            Keys.F2 when AppConfig.NoMKeys() => "m1",
+            Keys.F3 when AppConfig.NoMKeys() => "m2",
+            Keys.F4 when AppConfig.NoMKeys() => "m3",
+            Keys.F5 => "fnf5",
+            _ => "row_" + key.ToString().ToLower()
+        };
+
         // Returns false when nothing is bound, so the default behaviour runs.
         static bool TryBoundFKey(Keys key)
         {
-            string name = key switch
-            {
-                Keys.F2 when AppConfig.NoMKeys() => "m1",
-                Keys.F3 when AppConfig.NoMKeys() => "m2",
-                Keys.F4 when AppConfig.NoMKeys() => "m3",
-                Keys.F5 => "fnf5",
-                _ => "row_" + key.ToString().ToLower()
-            };
+            string name = FKeyBinding(key);
             if (AppConfig.GetString(name)?.Length > 1 != true) return false;
 
             KeyProcess(name);
             return true;
+        }
+
+        // Holding an F-key repeats only while it adjusts a level. Toggles and cycles fire once per press.
+        // Unbound keys follow the stock mapping in KeyPressed.
+        static bool RepeatsOnHold(Keys key)
+        {
+            string action = AppConfig.GetString(FKeyBinding(key));
+            if (action?.Length > 1)
+                return action is "backlight_up" or "backlight_down" or "brightness_up" or "brightness_down" or "volume_up" or "volume_down";
+
+            if (AppConfig.NoMKeys() && key is Keys.F2 or Keys.F3) return true; // volume
+            if (AppConfig.NoMKeys() && key is Keys.F4) return false; // mic
+            if (AppConfig.IsProArt()) return key is Keys.F2 or Keys.F3 or Keys.F5 or Keys.F6; // volume, brightness
+            if (AppConfig.MediaKeys() && key is Keys.F2 or Keys.F3 or Keys.F4) return false; // tracks
+            return key is Keys.F2 or Keys.F3 or Keys.F7 or Keys.F8; // backlight, brightness
         }
 
         // The controller reports one press as two events about a second apart; acting twice undoes a toggle.
